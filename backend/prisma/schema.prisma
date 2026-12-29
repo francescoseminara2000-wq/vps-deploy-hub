@@ -67,15 +67,16 @@ model FtpAccount {
 }
 
 model ManagedDatabase {
-  id        Int      @id @default(autoincrement())
-  projectId Int?
-  project   Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
-  name      String   @unique
-  engine    String   @default("MYSQL") // MYSQL | SQLITE
-  username  String?
-  host      String   @default("127.0.0.1")
-  port      Int      @default(3306)
-  filePath  String?
-  sizeBytes Int      @default(0)
-  createdAt DateTime @default(now())
+  id         Int      @id @default(autoincrement())
+  projectId  Int?
+  project    Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  name       String   @unique
+  engine     String   @default("MYSQL") // MYSQL | SQLITE
+  username   String?
+  host       String   @default("127.0.0.1")
+  port       Int      @default(3306)
+  filePath   String?
+  sizeBytes  Int      @default(0)
+  isImported Boolean  @default(false)
+  createdAt  DateTime @default(now())
 }

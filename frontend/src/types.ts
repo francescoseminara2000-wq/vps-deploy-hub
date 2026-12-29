@@ -146,6 +146,7 @@ export interface ManagedDatabase {
   port: number;
   filePath: string | null;
   sizeBytes: number;
+  isImported?: boolean;
   createdAt: string;
   project?: {
     id: number;

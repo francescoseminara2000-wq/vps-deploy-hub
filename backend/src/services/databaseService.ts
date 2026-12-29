@@ -1,14 +1,25 @@
-import { execFile } from 'child_process';
+import { spawn } from 'child_process';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import { promisify } from 'util';
+import zlib from 'zlib';
+import type { Response } from 'express';
 import mysql from 'mysql2/promise';
 import { env } from '../config/env';
 
-const execFileAsync = promisify(execFile);
-
 fs.mkdirSync(env.sqliteDbRoot, { recursive: true });
+
+const SYSTEM_MYSQL_SCHEMAS = new Set([
+  'mysql',
+  'information_schema',
+  'performance_schema',
+  'sys',
+  'psa',
+  'apsc',
+  'phpmyadmin',
+  'roundcubemail',
+  'horde',
+]);
 
 export function sanitizeDbName(input: string): string {
   const clean = input
@@ -29,10 +40,9 @@ export function createSqliteFile(dbName: string): { filePath: string; sizeBytes:
   if (fs.existsSync(filePath)) {
     throw new Error(`Il file SQLite "${dbName}.db" esiste già`);
   }
-  // Minimal valid empty SQLite 3 header (100 bytes)
   const header = Buffer.alloc(100);
   header.write('SQLite format 3\0', 0, 'ascii');
-  header.writeUInt16BE(4096, 16); // page size 4096
+  header.writeUInt16BE(4096, 16);
   header[18] = 1;
   header[19] = 1;
   fs.writeFileSync(filePath, header);
@@ -68,7 +78,9 @@ export async function createMysqlDatabase(dbName: string): Promise<{
 
   const conn = await mysql.createConnection(env.mysqlAdminUrl);
   try {
-    await conn.query(`CREATE DATABASE \`${dbName}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+    await conn.query(
+      `CREATE DATABASE \`${dbName}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`
+    );
     await conn.query(`CREATE USER ?@'localhost' IDENTIFIED BY ?`, [username, password]);
     await conn.query(`GRANT ALL PRIVILEGES ON \`${dbName}\`.* TO ?@'localhost'`, [username]);
     await conn.query('FLUSH PRIVILEGES');
@@ -104,6 +116,134 @@ export async function getMysqlDbSizeBytes(dbName: string): Promise<number> {
   }
 }
 
+export interface DiscoveredMysqlDb {
+  name: string;
+  tableCount: number;
+  sizeBytes: number;
+}
+
+export async function listAllExistingMysqlDatabases(): Promise<DiscoveredMysqlDb[]> {
+  if (!env.mysqlAdminUrl) return [];
+  try {
+    const conn = await mysql.createConnection(env.mysqlAdminUrl);
+    try {
+      const [rows] = await conn.query(`
+        SELECT
+          s.SCHEMA_NAME AS name,
+          COUNT(t.TABLE_NAME) AS tableCount,
+          COALESCE(SUM(t.DATA_LENGTH + t.INDEX_LENGTH), 0) AS sizeBytes
+        FROM information_schema.SCHEMATA s
+        LEFT JOIN information_schema.TABLES t ON t.TABLE_SCHEMA = s.SCHEMA_NAME
+        GROUP BY s.SCHEMA_NAME
+        ORDER BY sizeBytes DESC, s.SCHEMA_NAME ASC
+      `);
+      return (rows as Array<{ name: string; tableCount: number | string; sizeBytes: number | string }>)
+        .filter((r) => !SYSTEM_MYSQL_SCHEMAS.has(r.name))
+        .map((r) => ({
+          name: r.name,
+          tableCount: Number(r.tableCount || 0),
+          sizeBytes: Number(r.sizeBytes || 0),
+        }));
+    } finally {
+      await conn.end();
+    }
+  } catch {
+    return [];
+  }
+}
+
+export interface DiscoveredProjectDb {
+  name: string;
+  engine: 'MYSQL' | 'SQLITE';
+  projectId: number;
+  projectName: string;
+  filePath?: string;
+  sizeBytes: number;
+  sourceHint: string;
+}
+
+export function discoverProjectDatabases(
+  projects: Array<{ id: number; name: string; slug: string; rootPath: string }>
+): DiscoveredProjectDb[] {
+  const found: DiscoveredProjectDb[] = [];
+
+  for (const p of projects) {
+    // 1) Check .env or backend/.env for DATABASE_URL
+    const envCandidates = [path.join(p.rootPath, '.env'), path.join(p.rootPath, 'backend', '.env')];
+    for (const envFile of envCandidates) {
+      if (!fs.existsSync(envFile)) continue;
+      try {
+        const content = fs.readFileSync(envFile, 'utf-8');
+        const match = content.match(/^DATABASE_URL\s*=\s*["']?([^"'\r\n]+)["']?/m);
+        if (match) {
+          const urlVal = match[1].trim();
+          if (urlVal.startsWith('mysql://')) {
+            const parsed = new URL(urlVal);
+            const dbName = parsed.pathname.replace(/^\//, '');
+            if (dbName) {
+              found.push({
+                name: dbName,
+                engine: 'MYSQL',
+                projectId: p.id,
+                projectName: p.name,
+                sizeBytes: 0,
+                sourceHint: envFile,
+              });
+            }
+          } else if (urlVal.startsWith('file:')) {
+            const relPath = urlVal.slice('file:'.length);
+            const absPath = path.resolve(path.dirname(envFile), relPath);
+            if (fs.existsSync(absPath)) {
+              found.push({
+                name: `${p.slug}_${path.basename(absPath, path.extname(absPath))}`,
+                engine: 'SQLITE',
+                projectId: p.id,
+                projectName: p.name,
+                filePath: absPath,
+                sizeBytes: fs.statSync(absPath).size,
+                sourceHint: envFile,
+              });
+            }
+          }
+        }
+      } catch {
+        // ignore parse errors
+      }
+    }
+
+    // 2) Check common .sqlite / .db files in project root & prisma dirs
+    const searchDirs = [
+      p.rootPath,
+      path.join(p.rootPath, 'prisma'),
+      path.join(p.rootPath, 'backend', 'prisma'),
+    ];
+    for (const dir of searchDirs) {
+      if (!fs.existsSync(dir)) continue;
+      try {
+        for (const f of fs.readdirSync(dir)) {
+          if (!f.endsWith('.db') && !f.endsWith('.sqlite') && !f.endsWith('.sqlite3')) continue;
+          const full = path.join(dir, f);
+          if (!fs.statSync(full).isFile()) continue;
+          if (found.some((item) => item.filePath === full)) continue;
+          found.push({
+            name: `${p.slug}_${path.basename(f, path.extname(f))}`,
+            engine: 'SQLITE',
+            projectId: p.id,
+            projectName: p.name,
+            filePath: full,
+            sizeBytes: fs.statSync(full).size,
+            sourceHint: full,
+          });
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  return found;
+}
+
 export async function dropMysqlDatabase(dbName: string, username?: string | null): Promise<void> {
   if (!env.mysqlAdminUrl) return;
   if (!/^hub_[a-z0-9_]{1,32}$/.test(dbName)) return;
@@ -120,12 +260,22 @@ export async function dropMysqlDatabase(dbName: string, username?: string | null
   }
 }
 
-export async function dumpMysqlDatabase(dbName: string): Promise<string> {
+export function streamMysqlBackupGzip(dbName: string, res: Response): void {
   if (!env.mysqlAdminUrl) {
-    throw new Error('MYSQL_ADMIN_URL non configurato');
+    res.status(400).json({ error: 'MYSQL_ADMIN_URL non configurato' });
+    return;
   }
+  if (!/^[a-zA-Z0-9_.-]+$/.test(dbName)) {
+    res.status(400).json({ error: 'Nome database non valido' });
+    return;
+  }
+
   const parsed = new URL(env.mysqlAdminUrl);
   const args = [
+    '--single-transaction',
+    '--quick',
+    '--routines',
+    '--triggers',
     '-h',
     parsed.hostname || '127.0.0.1',
     '-P',
@@ -135,9 +285,23 @@ export async function dumpMysqlDatabase(dbName: string): Promise<string> {
     dbName,
   ];
   const pass = decodeURIComponent(parsed.password || '');
-  const { stdout } = await execFileAsync('mysqldump', args, {
+
+  res.setHeader('Content-Type', 'application/gzip');
+  res.setHeader('Content-Disposition', `attachment; filename="${dbName}.sql.gz"`);
+
+  const dump = spawn('mysqldump', args, {
     env: { ...process.env, MYSQL_PWD: pass },
-    maxBuffer: 50 * 1024 * 1024,
   });
-  return stdout;
+  const gzip = zlib.createGzip();
+
+  dump.stdout.pipe(gzip).pipe(res);
+
+  dump.stderr.on('data', (chunk) => {
+    console.error(`[mysqldump ${dbName}]`, chunk.toString());
+  });
+  dump.on('error', (err) => {
+    if (!res.headersSent) {
+      res.status(500).json({ error: `Errore mysqldump: ${err.message}` });
+    }
+  });
 }

@@ -1,11 +1,29 @@
 import React, { useEffect, useState } from 'react';
-import { Database, Plus, Trash2, Download, Copy, Check } from 'lucide-react';
+import { Database, Plus, Trash2, Download, Copy, Check, Search } from 'lucide-react';
 import { apiFetch, getToken } from '../api/client';
 import { formatBytes, type ManagedDatabase, type Project } from '../types';
 
 interface Props {
   projects: Project[];
   onToast: (type: 'ok' | 'err', text: string) => void;
+}
+
+interface DiscoveredMysqlDb {
+  name: string;
+  tableCount: number;
+  sizeBytes: number;
+  alreadyImported: boolean;
+}
+
+interface DiscoveredProjectDb {
+  name: string;
+  engine: 'MYSQL' | 'SQLITE';
+  projectId: number;
+  projectName: string;
+  filePath?: string;
+  sizeBytes: number;
+  sourceHint: string;
+  alreadyImported: boolean;
 }
 
 export default function DatabaseManagerTab({ projects, onToast }: Props) {
@@ -17,6 +35,11 @@ export default function DatabaseManagerTab({ projects, onToast }: Props) {
   const [creating, setCreating] = useState(false);
   const [createdConn, setCreatedConn] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+
+  // Discovery state
+  const [discovering, setDiscovering] = useState(false);
+  const [discoveredMysql, setDiscoveredMysql] = useState<DiscoveredMysqlDb[] | null>(null);
+  const [discoveredProj, setDiscoveredProj] = useState<DiscoveredProjectDb[] | null>(null);
 
   async function loadDatabases() {
     try {
@@ -34,6 +57,42 @@ export default function DatabaseManagerTab({ projects, onToast }: Props) {
   useEffect(() => {
     loadDatabases();
   }, []);
+
+  async function handleDiscover() {
+    setDiscovering(true);
+    try {
+      const data = await apiFetch<{
+        mysqlConfigured: boolean;
+        mysqlDatabases: DiscoveredMysqlDb[];
+        projectDatabases: DiscoveredProjectDb[];
+      }>('/api/databases/discover');
+      setMysqlConfigured(data.mysqlConfigured);
+      setDiscoveredMysql(data.mysqlDatabases);
+      setDiscoveredProj(data.projectDatabases);
+    } catch (err) {
+      onToast('err', err instanceof Error ? err.message : 'Errore scansione database');
+    } finally {
+      setDiscovering(false);
+    }
+  }
+
+  async function handleImport(payload: {
+    name: string;
+    engine: 'MYSQL' | 'SQLITE';
+    filePath?: string;
+    projectId?: number | null;
+  }) {
+    try {
+      await apiFetch('/api/databases/import', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      onToast('ok', `Database "${payload.name}" importato nel pannello`);
+      await Promise.all([loadDatabases(), handleDiscover()]);
+    } catch (err) {
+      onToast('err', err instanceof Error ? err.message : 'Errore importazione DB');
+    }
+  }
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
@@ -77,7 +136,7 @@ export default function DatabaseManagerTab({ projects, onToast }: Props) {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${db.name}.${db.engine === 'SQLITE' ? 'db' : 'sql'}`;
+      a.download = `${db.name}.${db.engine === 'SQLITE' ? 'db' : 'sql.gz'}`;
       a.click();
       URL.revokeObjectURL(url);
     } catch (err) {
@@ -86,10 +145,13 @@ export default function DatabaseManagerTab({ projects, onToast }: Props) {
   }
 
   async function handleDelete(db: ManagedDatabase) {
-    if (!confirm(`Eliminare definitivamente il database "${db.name}"?`)) return;
+    const msg = db.isImported
+      ? `Scollegare "${db.name}" dal pannello? (I dati sul server NON verranno cancellati)`
+      : `Eliminare definitivamente il database "${db.name}"?`;
+    if (!confirm(msg)) return;
     try {
       await apiFetch(`/api/databases/${db.id}`, { method: 'DELETE' });
-      onToast('ok', `Database "${db.name}" eliminato`);
+      onToast('ok', db.isImported ? `"${db.name}" scollegato` : `Database "${db.name}" eliminato`);
       await loadDatabases();
     } catch (err) {
       onToast('err', err instanceof Error ? err.message : 'Errore eliminazione DB');
@@ -102,20 +164,125 @@ export default function DatabaseManagerTab({ projects, onToast }: Props) {
         <div>
           <h2 className="text-lg font-semibold text-white">Gestione Database (MySQL & SQLite)</h2>
           <p className="text-xs text-slate-400">
-            Crea piccoli database isolati per i tuoi progetti ed esporta backup in un clic.
+            Crea nuovi DB leggeri oppure scopri e gestisci i database esistenti (anche di grandi
+            dimensioni con backup streaming <code>.sql.gz</code>).
           </p>
         </div>
-        <span
-          className={`text-xs px-2.5 py-1 rounded-full border ${
-            mysqlConfigured
-              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
-              : 'bg-amber-500/10 border-amber-500/30 text-amber-300'
-          }`}
-        >
-          {mysqlConfigured ? 'MySQL Admin connesso' : 'MySQL Admin non configurato (.env)'}
-        </span>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={handleDiscover}
+            disabled={discovering}
+            className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg bg-sky-500/15 border border-sky-500/30 text-sky-300 hover:bg-sky-500/25"
+          >
+            <Search className="w-3.5 h-3.5" />
+            {discovering ? 'Scansione...' : 'Scopri DB esistenti'}
+          </button>
+          <span
+            className={`text-xs px-2.5 py-1.5 rounded-lg border ${
+              mysqlConfigured
+                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                : 'bg-amber-500/10 border-amber-500/30 text-amber-300'
+            }`}
+          >
+            {mysqlConfigured ? 'MySQL connesso' : 'MySQL non configurato'}
+          </span>
+        </div>
       </div>
 
+      {/* Discovery results */}
+      {(discoveredMysql !== null || discoveredProj !== null) && (
+        <div className="rounded-2xl border border-sky-500/30 bg-slate-900/80 p-5 space-y-4">
+          <h3 className="text-sm font-semibold text-sky-300">
+            Database Rilevati sul VPS e nei Progetti
+          </h3>
+
+          {discoveredMysql && discoveredMysql.length > 0 && (
+            <div className="space-y-2">
+              <div className="text-xs text-slate-400 font-medium">Server MySQL / MariaDB</div>
+              <div className="grid gap-2 md:grid-cols-2">
+                {discoveredMysql.map((db) => (
+                  <div
+                    key={db.name}
+                    className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs"
+                  >
+                    <div>
+                      <div className="font-mono text-white font-medium">{db.name}</div>
+                      <div className="text-slate-400 font-mono">
+                        {db.tableCount} tabelle • {formatBytes(db.sizeBytes)}
+                      </div>
+                    </div>
+                    {db.alreadyImported ? (
+                      <span className="text-[11px] text-emerald-400 font-medium">Già gestito</span>
+                    ) : (
+                      <button
+                        onClick={() => handleImport({ name: db.name, engine: 'MYSQL' })}
+                        className="px-2.5 py-1 rounded bg-sky-500/20 text-sky-300 hover:bg-sky-500/30"
+                      >
+                        Importa
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {discoveredProj && discoveredProj.length > 0 && (
+            <div className="space-y-2">
+              <div className="text-xs text-slate-400 font-medium">
+                Trovati nei Progetti (.env / file .sqlite)
+              </div>
+              <div className="grid gap-2 md:grid-cols-2">
+                {discoveredProj.map((db, idx) => (
+                  <div
+                    key={`${db.name}-${idx}`}
+                    className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs"
+                  >
+                    <div className="min-w-0 pr-2">
+                      <div className="font-mono text-white font-medium truncate">
+                        {db.name}{' '}
+                        <span className="text-[10px] text-slate-400">({db.engine})</span>
+                      </div>
+                      <div className="text-slate-400 truncate">
+                        {db.projectName} • {formatBytes(db.sizeBytes)}
+                      </div>
+                    </div>
+                    {db.alreadyImported ? (
+                      <span className="text-[11px] text-emerald-400 font-medium shrink-0">
+                        Già gestito
+                      </span>
+                    ) : (
+                      <button
+                        onClick={() =>
+                          handleImport({
+                            name: db.name,
+                            engine: db.engine,
+                            filePath: db.filePath,
+                            projectId: db.projectId,
+                          })
+                        }
+                        className="px-2.5 py-1 rounded bg-sky-500/20 text-sky-300 hover:bg-sky-500/30 shrink-0"
+                      >
+                        Importa
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {(!discoveredMysql || discoveredMysql.length === 0) &&
+            (!discoveredProj || discoveredProj.length === 0) && (
+              <p className="text-xs text-slate-500">
+                Nessun database aggiuntivo rilevato. Importa prima i progetti nello Scanner o
+                configura <code>MYSQL_ADMIN_URL</code> in <code>backend/.env</code>.
+              </p>
+            )}
+        </div>
+      )}
+
+      {/* Create form */}
       <form
         onSubmit={handleCreate}
         className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5 grid gap-4 md:grid-cols-4 items-end"
@@ -199,7 +366,7 @@ export default function DatabaseManagerTab({ projects, onToast }: Props) {
           <Database className="w-4 h-4 text-violet-400" /> Database Gestiti ({databases.length})
         </h3>
         {databases.length === 0 ? (
-          <p className="text-xs text-slate-500">Nessun database creato finora.</p>
+          <p className="text-xs text-slate-500">Nessun database creato o importato finora.</p>
         ) : (
           <div className="space-y-2.5">
             {databases.map((db) => (
@@ -213,12 +380,17 @@ export default function DatabaseManagerTab({ projects, onToast }: Props) {
                     <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-[11px]">
                       {db.engine}
                     </span>
+                    {db.isImported && (
+                      <span className="px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 font-mono text-[10px]">
+                        IMPORTATO
+                      </span>
+                    )}
                     <span className="text-slate-400 font-mono">{formatBytes(db.sizeBytes)}</span>
                   </div>
                   <div className="text-slate-400 font-mono mt-0.5">
                     {db.engine === 'SQLITE'
                       ? db.filePath
-                      : `${db.username}@${db.host}:${db.port}`}
+                      : `${db.username || 'server'}@${db.host}:${db.port}`}
                     {db.project ? ` • Progetto: ${db.project.name}` : ''}
                   </div>
                 </div>
@@ -232,7 +404,7 @@ export default function DatabaseManagerTab({ projects, onToast }: Props) {
                   <button
                     onClick={() => handleDelete(db)}
                     className="p-1.5 rounded-lg text-slate-500 hover:text-red-400 hover:bg-red-500/10"
-                    title="Elimina database"
+                    title={db.isImported ? 'Scollega dal pannello' : 'Elimina database'}
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>

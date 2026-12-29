@@ -6,11 +6,13 @@ import { requireAuth } from '../middleware/auth';
 import {
   createMysqlDatabase,
   createSqliteFile,
+  discoverProjectDatabases,
   dropMysqlDatabase,
-  dumpMysqlDatabase,
   getMysqlDbSizeBytes,
   getSqliteFileSize,
+  listAllExistingMysqlDatabases,
   sanitizeDbName,
+  streamMysqlBackupGzip,
 } from '../services/databaseService';
 
 const router = Router();
@@ -38,6 +40,81 @@ router.get('/', async (_req, res) => {
     mysqlConfigured: Boolean(env.mysqlAdminUrl),
     databases: enriched,
   });
+});
+
+router.get('/discover', async (_req, res) => {
+  try {
+    const [existingManaged, projects, mysqlDbs] = await Promise.all([
+      prisma.managedDatabase.findMany({ select: { name: true, filePath: true } }),
+      prisma.project.findMany({ select: { id: true, name: true, slug: true, rootPath: true } }),
+      listAllExistingMysqlDatabases(),
+    ]);
+
+    const managedNames = new Set(existingManaged.map((d) => d.name));
+    const managedPaths = new Set(existingManaged.map((d) => d.filePath).filter(Boolean));
+
+    const projectDbs = discoverProjectDatabases(projects);
+
+    res.json({
+      mysqlConfigured: Boolean(env.mysqlAdminUrl),
+      mysqlDatabases: mysqlDbs.map((db) => ({
+        ...db,
+        alreadyImported: managedNames.has(db.name),
+      })),
+      projectDatabases: projectDbs.map((db) => ({
+        ...db,
+        alreadyImported:
+          db.engine === 'SQLITE'
+            ? Boolean(db.filePath && managedPaths.has(db.filePath))
+            : managedNames.has(db.name),
+      })),
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(500).json({ error: `Errore discovery database: ${msg}` });
+  }
+});
+
+router.post('/import', async (req, res) => {
+  const { name, engine, filePath, projectId } = req.body as {
+    name?: string;
+    engine?: 'MYSQL' | 'SQLITE';
+    filePath?: string;
+    projectId?: number | null;
+  };
+
+  if (!name) {
+    res.status(400).json({ error: 'Nome database obbligatorio' });
+    return;
+  }
+
+  const chosenEngine = engine === 'SQLITE' ? 'SQLITE' : 'MYSQL';
+  const cleanName = name.trim();
+
+  const existing = await prisma.managedDatabase.findUnique({ where: { name: cleanName } });
+  if (existing) {
+    res.status(409).json({ error: `Database "${cleanName}" già importato nel pannello` });
+    return;
+  }
+
+  const sizeBytes =
+    chosenEngine === 'SQLITE'
+      ? getSqliteFileSize(filePath || null)
+      : await getMysqlDbSizeBytes(cleanName);
+
+  const db = await prisma.managedDatabase.create({
+    data: {
+      name: cleanName,
+      engine: chosenEngine,
+      filePath: chosenEngine === 'SQLITE' ? filePath || null : null,
+      sizeBytes,
+      isImported: true,
+      projectId: projectId ? Number(projectId) : null,
+    },
+    include: { project: { select: { id: true, name: true, slug: true } } },
+  });
+
+  res.status(201).json({ database: db });
 });
 
 router.post('/', async (req, res) => {
@@ -75,6 +152,7 @@ router.post('/', async (req, res) => {
           engine: 'SQLITE',
           filePath,
           sizeBytes,
+          isImported: false,
           projectId: projectId ? Number(projectId) : null,
         },
         include: { project: { select: { id: true, name: true, slug: true } } },
@@ -95,6 +173,7 @@ router.post('/', async (req, res) => {
         username: mysqlInfo.username,
         host: mysqlInfo.host,
         port: mysqlInfo.port,
+        isImported: false,
         projectId: projectId ? Number(projectId) : null,
       },
       include: { project: { select: { id: true, name: true, slug: true } } },
@@ -124,24 +203,16 @@ router.get('/:id/backup', async (req, res) => {
     return;
   }
 
-  try {
-    if (db.engine === 'SQLITE') {
-      if (!db.filePath || !fs.existsSync(db.filePath)) {
-        res.status(404).json({ error: 'File SQLite non trovato su disco' });
-        return;
-      }
-      res.download(db.filePath, `${db.name}.db`);
+  if (db.engine === 'SQLITE') {
+    if (!db.filePath || !fs.existsSync(db.filePath)) {
+      res.status(404).json({ error: 'File SQLite non trovato su disco' });
       return;
     }
-
-    const sqlDump = await dumpMysqlDatabase(db.name);
-    res.setHeader('Content-Type', 'application/sql');
-    res.setHeader('Content-Disposition', `attachment; filename="${db.name}.sql"`);
-    res.send(sqlDump);
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    res.status(500).json({ error: `Errore backup: ${msg}` });
+    res.download(db.filePath, `${db.name}.db`);
+    return;
   }
+
+  streamMysqlBackupGzip(db.name, res);
 });
 
 router.delete('/:id', async (req, res) => {
@@ -152,16 +223,19 @@ router.delete('/:id', async (req, res) => {
   }
 
   try {
-    if (db.engine === 'SQLITE') {
-      if (db.filePath && fs.existsSync(db.filePath)) {
-        fs.unlinkSync(db.filePath);
+    // Imported external DBs are only unlinked from the panel so live data is never dropped accidentally
+    if (!db.isImported) {
+      if (db.engine === 'SQLITE') {
+        if (db.filePath && fs.existsSync(db.filePath)) {
+          fs.unlinkSync(db.filePath);
+        }
+      } else {
+        await dropMysqlDatabase(db.name, db.username);
       }
-    } else {
-      await dropMysqlDatabase(db.name, db.username);
     }
 
     await prisma.managedDatabase.delete({ where: { id: db.id } });
-    res.json({ ok: true });
+    res.json({ ok: true, unlinkedOnly: db.isImported });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     res.status(500).json({ error: `Errore eliminazione DB: ${msg}` });
