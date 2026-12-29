@@ -14,6 +14,11 @@ import {
   sanitizeDbName,
   streamMysqlBackupGzip,
 } from '../services/databaseService';
+import {
+  getTableRowsForDb,
+  listTablesForDb,
+  runSqlForDb,
+} from '../services/dbExplorerService';
 
 const router = Router();
 router.use(requireAuth);
@@ -239,6 +244,57 @@ router.delete('/:id', async (req, res) => {
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     res.status(500).json({ error: `Errore eliminazione DB: ${msg}` });
+  }
+});
+
+router.get('/:id/tables', async (req, res) => {
+  const db = await prisma.managedDatabase.findUnique({ where: { id: Number(req.params.id) } });
+  if (!db) {
+    res.status(404).json({ error: 'Database non trovato' });
+    return;
+  }
+
+  try {
+    const tables = await listTablesForDb(db);
+    res.json({ tables });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(500).json({ error: `Errore lettura tabelle: ${msg}` });
+  }
+});
+
+router.get('/:id/tables/:table/rows', async (req, res) => {
+  const db = await prisma.managedDatabase.findUnique({ where: { id: Number(req.params.id) } });
+  if (!db) {
+    res.status(404).json({ error: 'Database non trovato' });
+    return;
+  }
+
+  try {
+    const page = Number(req.query.page || 1);
+    const limit = Number(req.query.limit || 50);
+    const data = await getTableRowsForDb(db, req.params.table, page, limit);
+    res.json(data);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(400).json({ error: `Errore lettura righe: ${msg}` });
+  }
+});
+
+router.post('/:id/query', async (req, res) => {
+  const db = await prisma.managedDatabase.findUnique({ where: { id: Number(req.params.id) } });
+  if (!db) {
+    res.status(404).json({ error: 'Database non trovato' });
+    return;
+  }
+
+  const sql = typeof req.body?.sql === 'string' ? req.body.sql : '';
+  try {
+    const result = await runSqlForDb(db, sql);
+    res.json(result);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(400).json({ error: `Errore SQL: ${msg}` });
   }
 });
 

@@ -19,6 +19,8 @@ import {
   KeyRound,
   Database,
   Settings2,
+  FolderOpen,
+  GitBranch,
 } from 'lucide-react';
 import { apiFetch, clearToken, getToken, setToken } from './api/client';
 import { formatBytes, type Project, type VpsScanResult } from './types';
@@ -26,8 +28,10 @@ import SystemMonitorTab from './components/SystemMonitorTab';
 import FtpManagerTab from './components/FtpManagerTab';
 import DatabaseManagerTab from './components/DatabaseManagerTab';
 import ProjectDetailModal from './components/ProjectDetailModal';
+import FileManagerTab from './components/FileManagerTab';
+import GitHubTab from './components/GitHubTab';
 
-type Tab = 'system' | 'projects' | 'drop' | 'ftp' | 'databases' | 'scanner';
+type Tab = 'system' | 'projects' | 'files' | 'github' | 'drop' | 'ftp' | 'databases' | 'scanner';
 
 export default function App() {
   const [authed, setAuthed] = useState<boolean>(Boolean(getToken()));
@@ -309,6 +313,28 @@ export default function App() {
               }`}
             >
               Progetti ({projects.length})
+            </button>
+            <button
+              onClick={() => setTab('files')}
+              className={`px-3 py-1.5 rounded-lg text-sm font-medium flex items-center gap-1.5 transition ${
+                tab === 'files'
+                  ? 'bg-slate-800 text-white'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <FolderOpen className="w-4 h-4 text-amber-400" />
+              File Manager
+            </button>
+            <button
+              onClick={() => setTab('github')}
+              className={`px-3 py-1.5 rounded-lg text-sm font-medium flex items-center gap-1.5 transition ${
+                tab === 'github'
+                  ? 'bg-slate-800 text-white'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <GitBranch className="w-4 h-4 text-violet-400" />
+              GitHub
             </button>
             <button
               onClick={() => setTab('drop')}
@@ -784,6 +810,10 @@ export default function App() {
           </div>
         )}
 
+        {tab === 'files' && <FileManagerTab onToast={showToast} />}
+        {tab === 'github' && (
+          <GitHubTab projects={projects} onReloadProjects={loadProjects} onToast={showToast} />
+        )}
         {tab === 'ftp' && <FtpManagerTab projects={projects} onToast={showToast} />}
         {tab === 'databases' && <DatabaseManagerTab projects={projects} onToast={showToast} />}
       </main>

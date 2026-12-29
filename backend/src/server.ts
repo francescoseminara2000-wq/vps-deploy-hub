@@ -5,7 +5,9 @@ import express from 'express';
 import { env } from './config/env';
 import authRoutes, { ensureInitialAdmin } from './routes/auth';
 import databaseRoutes from './routes/databases';
+import filesRoutes from './routes/files';
 import ftpRoutes from './routes/ftp';
+import githubRoutes from './routes/github';
 import projectRoutes from './routes/projects';
 import scannerRoutes from './routes/scanner';
 import systemRoutes from './routes/system';
@@ -14,7 +16,13 @@ import { sanitizeSlug } from './services/zipDeployService';
 const app = express();
 
 app.use(cors());
-app.use(express.json());
+app.use(
+  express.json({
+    verify: (req, _res, buf) => {
+      (req as express.Request & { rawBody?: Buffer }).rawBody = buf;
+    },
+  })
+);
 
 app.get('/api/health', (_req, res) => {
   res.json({
@@ -33,6 +41,8 @@ app.use('/api/scanner', scannerRoutes);
 app.use('/api/system', systemRoutes);
 app.use('/api/ftp', ftpRoutes);
 app.use('/api/databases', databaseRoutes);
+app.use('/api/files', filesRoutes);
+app.use('/api/github', githubRoutes);
 
 // Built-in static preview server for /sites/:slug (useful in dev or without Nginx)
 app.use('/sites/:slug', (req, res, next) => {

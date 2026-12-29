@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Database, Plus, Trash2, Download, Copy, Check, Search } from 'lucide-react';
+import { Database, Plus, Trash2, Download, Copy, Check, Search, Table2 } from 'lucide-react';
 import { apiFetch, getToken } from '../api/client';
 import { formatBytes, type ManagedDatabase, type Project } from '../types';
+import DbExplorerModal from './DbExplorerModal';
 
 interface Props {
   projects: Project[];
@@ -40,6 +41,7 @@ export default function DatabaseManagerTab({ projects, onToast }: Props) {
   const [discovering, setDiscovering] = useState(false);
   const [discoveredMysql, setDiscoveredMysql] = useState<DiscoveredMysqlDb[] | null>(null);
   const [discoveredProj, setDiscoveredProj] = useState<DiscoveredProjectDb[] | null>(null);
+  const [exploringDb, setExploringDb] = useState<ManagedDatabase | null>(null);
 
   async function loadDatabases() {
     try {
@@ -396,6 +398,12 @@ export default function DatabaseManagerTab({ projects, onToast }: Props) {
                 </div>
                 <div className="flex items-center gap-2">
                   <button
+                    onClick={() => setExploringDb(db)}
+                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30"
+                  >
+                    <Table2 className="w-3.5 h-3.5" /> Tabelle / SQL
+                  </button>
+                  <button
                     onClick={() => handleBackup(db)}
                     className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200"
                   >
@@ -414,6 +422,14 @@ export default function DatabaseManagerTab({ projects, onToast }: Props) {
           </div>
         )}
       </div>
+
+      {exploringDb && (
+        <DbExplorerModal
+          database={exploringDb}
+          onClose={() => setExploringDb(null)}
+          onToast={onToast}
+        />
+      )}
     </div>
   );
 }

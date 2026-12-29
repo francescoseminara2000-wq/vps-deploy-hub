@@ -22,10 +22,14 @@ model Project {
   type         String       @default("SPA") // STATIC | SPA | NODE_PM2 | IMPORTED
   sourceType   String       @default("UPLOAD") // UPLOAD | EXISTING_PATH
   rootPath     String
-  pm2Name      String?
-  internalPort Int?
-  deployScript String?
-  status       String       @default("ACTIVE") // ACTIVE | STOPPED | ERROR
+  pm2Name       String?
+  internalPort  Int?
+  deployScript  String?
+  gitRepoUrl    String?
+  gitBranch     String?  @default("main")
+  buildCommand  String?
+  webhookSecret String?
+  status        String   @default("ACTIVE") // ACTIVE | STOPPED | ERROR
   createdAt    DateTime     @default(now())
   updatedAt    DateTime     @updatedAt
   deployments  Deployment[]
