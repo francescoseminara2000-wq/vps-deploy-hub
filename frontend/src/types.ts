@@ -73,3 +73,91 @@ export interface VpsScanResult {
   pm2Processes: Pm2ProcessInfo[];
   nginxSites: DiscoveredNginxSite[];
 }
+
+export interface SystemOverview {
+  hostname: string;
+  platform: string;
+  arch: string;
+  uptimeSeconds: number;
+  cpu: {
+    model: string;
+    cores: number;
+    loadAvg: [number, number, number];
+    usagePercent: number;
+  };
+  memory: {
+    totalBytes: number;
+    usedBytes: number;
+    freeBytes: number;
+    usedPercent: number;
+    swapTotalBytes: number;
+    swapUsedBytes: number;
+  };
+  disks: Array<{
+    filesystem: string;
+    mountpoint: string;
+    totalBytes: number;
+    usedBytes: number;
+    availableBytes: number;
+    usedPercent: number;
+  }>;
+  services: Array<{
+    name: string;
+    active: boolean;
+    status: string;
+  }>;
+  ports: Array<{
+    protocol: string;
+    localAddress: string;
+    port: string;
+    process: string;
+  }>;
+}
+
+export interface FolderUsage {
+  name: string;
+  path: string;
+  sizeBytes: number;
+}
+
+export interface FtpAccount {
+  id: number;
+  projectId: number;
+  username: string;
+  homeDir: string;
+  protocol: string;
+  isActive: boolean;
+  createdAt: string;
+  project?: {
+    id: number;
+    name: string;
+    slug: string;
+    rootPath: string;
+  };
+}
+
+export interface ManagedDatabase {
+  id: number;
+  projectId: number | null;
+  name: string;
+  engine: 'MYSQL' | 'SQLITE';
+  username: string | null;
+  host: string;
+  port: number;
+  filePath: string | null;
+  sizeBytes: number;
+  createdAt: string;
+  project?: {
+    id: number;
+    name: string;
+    slug: string;
+  } | null;
+}
+
+export function formatBytes(bytes: number): string {
+  if (!bytes) return '0 B';
+  const k = 1024;
+  const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  return `${(bytes / Math.pow(k, i)).toFixed(1)} ${sizes[i]}`;
+}

@@ -30,6 +30,8 @@ model Project {
   updatedAt    DateTime     @updatedAt
   deployments  Deployment[]
   domains      Domain[]
+  ftpAccounts  FtpAccount[]
+  databases    ManagedDatabase[]
 }
 
 model Domain {
@@ -51,4 +53,29 @@ model Deployment {
   sizeBytes   Int      @default(0)
   status      String   @default("LIVE") // LIVE | ARCHIVED | FAILED
   createdAt   DateTime @default(now())
+}
+
+model FtpAccount {
+  id        Int      @id @default(autoincrement())
+  projectId Int
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  username  String   @unique
+  homeDir   String
+  protocol  String   @default("SFTP")
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+}
+
+model ManagedDatabase {
+  id        Int      @id @default(autoincrement())
+  projectId Int?
+  project   Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  name      String   @unique
+  engine    String   @default("MYSQL") // MYSQL | SQLITE
+  username  String?
+  host      String   @default("127.0.0.1")
+  port      Int      @default(3306)
+  filePath  String?
+  sizeBytes Int      @default(0)
+  createdAt DateTime @default(now())
 }

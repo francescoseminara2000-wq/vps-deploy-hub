@@ -16,4 +16,6 @@ export const env = {
   enableSystemCommands: process.env.ENABLE_SYSTEM_COMMANDS === 'true',
   nginxSitesAvailable: process.env.NGINX_SITES_AVAILABLE || '/etc/nginx/sites-available',
   nginxSitesEnabled: process.env.NGINX_SITES_ENABLED || '/etc/nginx/sites-enabled',
+  mysqlAdminUrl: (process.env.MYSQL_ADMIN_URL || '').trim(),
+  sqliteDbRoot: path.resolve(process.env.SQLITE_DB_ROOT || './storage/databases'),
 };

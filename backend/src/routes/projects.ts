@@ -29,6 +29,8 @@ router.get('/', async (_req, res) => {
     orderBy: { updatedAt: 'desc' },
     include: {
       domains: true,
+      ftpAccounts: true,
+      databases: true,
       deployments: {
         orderBy: { version: 'desc' },
         take: 10,
@@ -277,6 +279,161 @@ router.delete('/:id', async (req, res) => {
 
   await prisma.project.delete({ where: { id: project.id } });
   res.json({ ok: true });
+});
+
+function resolveProjectEnvPath(rootPath: string): string {
+  const backendEnv = path.join(rootPath, 'backend', '.env');
+  if (fs.existsSync(backendEnv)) return backendEnv;
+  return path.join(rootPath, '.env');
+}
+
+function resolveSafeProjectSubpath(rootPath: string, subpath = ''): string {
+  const baseDir = fs.existsSync(path.join(rootPath, 'current'))
+    ? path.join(rootPath, 'current')
+    : rootPath;
+  const resolvedBase = path.resolve(baseDir);
+  const cleanSub = subpath.replace(/^\/+/, '');
+  const target = path.resolve(resolvedBase, cleanSub);
+  if (target !== resolvedBase && !target.startsWith(resolvedBase + path.sep)) {
+    throw new Error('Percorso non consentito');
+  }
+  return target;
+}
+
+router.get('/:id/env', async (req, res) => {
+  const project = await prisma.project.findUnique({ where: { id: Number(req.params.id) } });
+  if (!project) {
+    res.status(404).json({ error: 'Progetto non trovato' });
+    return;
+  }
+
+  const envPath = resolveProjectEnvPath(project.rootPath);
+  const exists = fs.existsSync(envPath);
+  const content = exists ? fs.readFileSync(envPath, 'utf-8') : '';
+  res.json({ envPath, exists, content });
+});
+
+router.put('/:id/env', async (req, res) => {
+  const project = await prisma.project.findUnique({ where: { id: Number(req.params.id) } });
+  if (!project) {
+    res.status(404).json({ error: 'Progetto non trovato' });
+    return;
+  }
+
+  const { content, restartPm2 } = req.body as { content?: string; restartPm2?: boolean };
+  if (typeof content !== 'string') {
+    res.status(400).json({ error: 'Contenuto .env non valido' });
+    return;
+  }
+
+  const envPath = resolveProjectEnvPath(project.rootPath);
+  fs.mkdirSync(path.dirname(envPath), { recursive: true });
+  if (fs.existsSync(envPath)) {
+    fs.copyFileSync(envPath, `${envPath}.bak`);
+  }
+  fs.writeFileSync(envPath, content, 'utf-8');
+
+  let pm2Result = null;
+  if (restartPm2 && project.pm2Name) {
+    pm2Result = await controlPm2Process(project.pm2Name, 'restart');
+  }
+
+  res.json({ ok: true, envPath, pm2Result });
+});
+
+router.get('/:id/files', async (req, res) => {
+  const project = await prisma.project.findUnique({ where: { id: Number(req.params.id) } });
+  if (!project) {
+    res.status(404).json({ error: 'Progetto non trovato' });
+    return;
+  }
+
+  try {
+    const subpath = typeof req.query.subpath === 'string' ? req.query.subpath : '';
+    const targetDir = resolveSafeProjectSubpath(project.rootPath, subpath);
+    if (!fs.existsSync(targetDir)) {
+      res.status(404).json({ error: 'Cartella non trovata' });
+      return;
+    }
+
+    const entries = fs
+      .readdirSync(targetDir, { withFileTypes: true })
+      .filter((e) => e.name !== 'node_modules' && e.name !== '.git')
+      .map((e) => {
+        const full = path.join(targetDir, e.name);
+        let sizeBytes = 0;
+        let mtime = '';
+        try {
+          const stat = fs.statSync(full);
+          sizeBytes = stat.size;
+          mtime = stat.mtime.toISOString();
+        } catch {
+          // ignore
+        }
+        return {
+          name: e.name,
+          isDirectory: e.isDirectory(),
+          sizeBytes,
+          mtime,
+        };
+      })
+      .sort((a, b) => Number(b.isDirectory) - Number(a.isDirectory) || a.name.localeCompare(b.name));
+
+    res.json({ subpath, entries });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(400).json({ error: msg });
+  }
+});
+
+router.post('/:id/files/upload', upload.single('file'), async (req, res) => {
+  const project = await prisma.project.findUnique({ where: { id: Number(req.params.id) } });
+  const file = req.file;
+  if (!project || !file) {
+    if (file && fs.existsSync(file.path)) fs.unlinkSync(file.path);
+    res.status(400).json({ error: 'Progetto o file mancante' });
+    return;
+  }
+
+  try {
+    const subpath = typeof req.body.subpath === 'string' ? req.body.subpath : '';
+    const targetDir = resolveSafeProjectSubpath(project.rootPath, subpath);
+    fs.mkdirSync(targetDir, { recursive: true });
+    const safeName = path.basename(file.originalname);
+    const destPath = path.join(targetDir, safeName);
+    fs.renameSync(file.path, destPath);
+    res.json({ ok: true, filename: safeName });
+  } catch (err) {
+    if (fs.existsSync(file.path)) fs.unlinkSync(file.path);
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(400).json({ error: msg });
+  }
+});
+
+router.delete('/:id/files', async (req, res) => {
+  const project = await prisma.project.findUnique({ where: { id: Number(req.params.id) } });
+  if (!project) {
+    res.status(404).json({ error: 'Progetto non trovato' });
+    return;
+  }
+
+  try {
+    const targetRel = typeof req.query.path === 'string' ? req.query.path : '';
+    if (!targetRel) {
+      res.status(400).json({ error: 'Parametro path mancante' });
+      return;
+    }
+    const targetPath = resolveSafeProjectSubpath(project.rootPath, targetRel);
+    if (!fs.existsSync(targetPath)) {
+      res.status(404).json({ error: 'File non trovato' });
+      return;
+    }
+    fs.rmSync(targetPath, { recursive: true, force: true });
+    res.json({ ok: true });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(400).json({ error: msg });
+  }
 });
 
 export default router;

@@ -15,26 +15,27 @@ import {
   CheckCircle2,
   AlertCircle,
   HardDrive,
+  Activity,
+  KeyRound,
+  Database,
+  Settings2,
 } from 'lucide-react';
 import { apiFetch, clearToken, getToken, setToken } from './api/client';
-import type { Project, VpsScanResult } from './types';
+import { formatBytes, type Project, type VpsScanResult } from './types';
+import SystemMonitorTab from './components/SystemMonitorTab';
+import FtpManagerTab from './components/FtpManagerTab';
+import DatabaseManagerTab from './components/DatabaseManagerTab';
+import ProjectDetailModal from './components/ProjectDetailModal';
 
-type Tab = 'projects' | 'drop' | 'scanner';
-
-function formatBytes(bytes: number): string {
-  if (!bytes) return '0 B';
-  const k = 1024;
-  const sizes = ['B', 'KB', 'MB', 'GB'];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
-  return `${(bytes / Math.pow(k, i)).toFixed(1)} ${sizes[i]}`;
-}
+type Tab = 'system' | 'projects' | 'drop' | 'ftp' | 'databases' | 'scanner';
 
 export default function App() {
   const [authed, setAuthed] = useState<boolean>(Boolean(getToken()));
   const [email, setEmail] = useState('admin@localhost');
   const [password, setPassword] = useState('');
   const [authError, setAuthError] = useState('');
-  const [tab, setTab] = useState<Tab>('projects');
+  const [tab, setTab] = useState<Tab>('system');
+  const [selectedProject, setSelectedProject] = useState<Project | null>(null);
 
   const [projects, setProjects] = useState<Project[]>([]);
   const [loadingProjects, setLoadingProjects] = useState(false);
@@ -287,7 +288,18 @@ export default function App() {
             <span className="font-bold tracking-tight text-white">VPS Deploy Hub</span>
           </div>
 
-          <nav className="flex items-center gap-2">
+          <nav className="flex flex-wrap items-center gap-1.5">
+            <button
+              onClick={() => setTab('system')}
+              className={`px-3 py-1.5 rounded-lg text-sm font-medium flex items-center gap-1.5 transition ${
+                tab === 'system'
+                  ? 'bg-slate-800 text-white'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Activity className="w-4 h-4 text-emerald-400" />
+              Risorse VPS
+            </button>
             <button
               onClick={() => setTab('projects')}
               className={`px-3 py-1.5 rounded-lg text-sm font-medium transition ${
@@ -310,6 +322,28 @@ export default function App() {
               Quick Drop
             </button>
             <button
+              onClick={() => setTab('ftp')}
+              className={`px-3 py-1.5 rounded-lg text-sm font-medium flex items-center gap-1.5 transition ${
+                tab === 'ftp'
+                  ? 'bg-slate-800 text-white'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <KeyRound className="w-4 h-4" />
+              SFTP
+            </button>
+            <button
+              onClick={() => setTab('databases')}
+              className={`px-3 py-1.5 rounded-lg text-sm font-medium flex items-center gap-1.5 transition ${
+                tab === 'databases'
+                  ? 'bg-slate-800 text-white'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Database className="w-4 h-4" />
+              Database
+            </button>
+            <button
               onClick={() => {
                 setTab('scanner');
                 if (!scanResult) runScan();
@@ -321,7 +355,7 @@ export default function App() {
               }`}
             >
               <HardDrive className="w-4 h-4" />
-              VPS Scanner
+              Scanner
             </button>
           </nav>
 
@@ -351,6 +385,8 @@ export default function App() {
       )}
 
       <main className="max-w-6xl mx-auto px-4 py-8">
+        {tab === 'system' && <SystemMonitorTab onToast={showToast} />}
+
         {/* TAB 1: PROJECTS */}
         {tab === 'projects' && (
           <div className="space-y-4">
@@ -510,6 +546,13 @@ export default function App() {
                           className="inline-flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200"
                         >
                           <FileCode2 className="w-3.5 h-3.5" /> Nginx
+                        </button>
+
+                        <button
+                          onClick={() => setSelectedProject(p)}
+                          className="inline-flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30"
+                        >
+                          <Settings2 className="w-3.5 h-3.5" /> Gestisci
                         </button>
 
                         <button
@@ -740,7 +783,18 @@ export default function App() {
             )}
           </div>
         )}
+
+        {tab === 'ftp' && <FtpManagerTab projects={projects} onToast={showToast} />}
+        {tab === 'databases' && <DatabaseManagerTab projects={projects} onToast={showToast} />}
       </main>
+
+      {selectedProject && (
+        <ProjectDetailModal
+          project={selectedProject}
+          onClose={() => setSelectedProject(null)}
+          onToast={showToast}
+        />
+      )}
 
       {/* Modal */}
       {modalContent !== null && (

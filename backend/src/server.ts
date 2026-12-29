@@ -4,8 +4,11 @@ import cors from 'cors';
 import express from 'express';
 import { env } from './config/env';
 import authRoutes, { ensureInitialAdmin } from './routes/auth';
+import databaseRoutes from './routes/databases';
+import ftpRoutes from './routes/ftp';
 import projectRoutes from './routes/projects';
 import scannerRoutes from './routes/scanner';
+import systemRoutes from './routes/system';
 import { sanitizeSlug } from './services/zipDeployService';
 
 const app = express();
@@ -27,6 +30,9 @@ app.get('/api/health', (_req, res) => {
 app.use('/api/auth', authRoutes);
 app.use('/api/projects', projectRoutes);
 app.use('/api/scanner', scannerRoutes);
+app.use('/api/system', systemRoutes);
+app.use('/api/ftp', ftpRoutes);
+app.use('/api/databases', databaseRoutes);
 
 // Built-in static preview server for /sites/:slug (useful in dev or without Nginx)
 app.use('/sites/:slug', (req, res, next) => {
