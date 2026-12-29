@@ -11,6 +11,7 @@ import {
   getMysqlDbSizeBytes,
   getSqliteFileSize,
   listAllExistingMysqlDatabases,
+  resolveProjectMysqlUrl,
   sanitizeDbName,
   streamMysqlBackupGzip,
 } from '../services/databaseService';
@@ -27,16 +28,17 @@ router.get('/', async (_req, res) => {
   const databases = await prisma.managedDatabase.findMany({
     orderBy: { createdAt: 'desc' },
     include: {
-      project: { select: { id: true, name: true, slug: true } },
+      project: { select: { id: true, name: true, slug: true, rootPath: true } },
     },
   });
 
   const enriched = await Promise.all(
     databases.map(async (db) => {
+      const mysqlUrl = resolveProjectMysqlUrl(db.project?.rootPath);
       const sizeBytes =
         db.engine === 'SQLITE'
           ? getSqliteFileSize(db.filePath)
-          : await getMysqlDbSizeBytes(db.name);
+          : await getMysqlDbSizeBytes(db.name, mysqlUrl);
       return { ...db, sizeBytes };
     })
   );
@@ -202,7 +204,10 @@ router.post('/', async (req, res) => {
 });
 
 router.get('/:id/backup', async (req, res) => {
-  const db = await prisma.managedDatabase.findUnique({ where: { id: Number(req.params.id) } });
+  const db = await prisma.managedDatabase.findUnique({
+    where: { id: Number(req.params.id) },
+    include: { project: { select: { rootPath: true } } },
+  });
   if (!db) {
     res.status(404).json({ error: 'Database non trovato' });
     return;
@@ -217,7 +222,8 @@ router.get('/:id/backup', async (req, res) => {
     return;
   }
 
-  streamMysqlBackupGzip(db.name, res);
+  const mysqlUrl = resolveProjectMysqlUrl(db.project?.rootPath);
+  streamMysqlBackupGzip(db.name, res, mysqlUrl);
 });
 
 router.delete('/:id', async (req, res) => {
@@ -248,14 +254,18 @@ router.delete('/:id', async (req, res) => {
 });
 
 router.get('/:id/tables', async (req, res) => {
-  const db = await prisma.managedDatabase.findUnique({ where: { id: Number(req.params.id) } });
+  const db = await prisma.managedDatabase.findUnique({
+    where: { id: Number(req.params.id) },
+    include: { project: { select: { rootPath: true } } },
+  });
   if (!db) {
     res.status(404).json({ error: 'Database non trovato' });
     return;
   }
 
   try {
-    const tables = await listTablesForDb(db);
+    const mysqlUrl = resolveProjectMysqlUrl(db.project?.rootPath);
+    const tables = await listTablesForDb({ ...db, mysqlUrl });
     res.json({ tables });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -264,7 +274,10 @@ router.get('/:id/tables', async (req, res) => {
 });
 
 router.get('/:id/tables/:table/rows', async (req, res) => {
-  const db = await prisma.managedDatabase.findUnique({ where: { id: Number(req.params.id) } });
+  const db = await prisma.managedDatabase.findUnique({
+    where: { id: Number(req.params.id) },
+    include: { project: { select: { rootPath: true } } },
+  });
   if (!db) {
     res.status(404).json({ error: 'Database non trovato' });
     return;
@@ -273,7 +286,8 @@ router.get('/:id/tables/:table/rows', async (req, res) => {
   try {
     const page = Number(req.query.page || 1);
     const limit = Number(req.query.limit || 50);
-    const data = await getTableRowsForDb(db, req.params.table, page, limit);
+    const mysqlUrl = resolveProjectMysqlUrl(db.project?.rootPath);
+    const data = await getTableRowsForDb({ ...db, mysqlUrl }, req.params.table, page, limit);
     res.json(data);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -282,7 +296,10 @@ router.get('/:id/tables/:table/rows', async (req, res) => {
 });
 
 router.post('/:id/query', async (req, res) => {
-  const db = await prisma.managedDatabase.findUnique({ where: { id: Number(req.params.id) } });
+  const db = await prisma.managedDatabase.findUnique({
+    where: { id: Number(req.params.id) },
+    include: { project: { select: { rootPath: true } } },
+  });
   if (!db) {
     res.status(404).json({ error: 'Database non trovato' });
     return;
@@ -290,7 +307,8 @@ router.post('/:id/query', async (req, res) => {
 
   const sql = typeof req.body?.sql === 'string' ? req.body.sql : '';
   try {
-    const result = await runSqlForDb(db, sql);
+    const mysqlUrl = resolveProjectMysqlUrl(db.project?.rootPath);
+    const result = await runSqlForDb({ ...db, mysqlUrl }, sql);
     res.json(result);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);

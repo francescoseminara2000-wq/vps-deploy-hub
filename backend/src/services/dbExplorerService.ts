@@ -52,6 +52,7 @@ export async function listTablesForDb(db: {
   engine: string;
   name: string;
   filePath: string | null;
+  mysqlUrl?: string | null;
 }): Promise<TableInfo[]> {
   if (db.engine === 'SQLITE') {
     if (!db.filePath) return [];
@@ -72,10 +73,11 @@ export async function listTablesForDb(db: {
     }
   }
 
-  if (!env.mysqlAdminUrl) {
+  const connUrl = db.mysqlUrl || env.mysqlAdminUrl;
+  if (!connUrl) {
     throw new Error('MYSQL_ADMIN_URL non configurato in backend/.env');
   }
-  const conn = await mysql.createConnection(env.mysqlAdminUrl);
+  const conn = await mysql.createConnection(connUrl);
   try {
     const [rows] = await conn.query(
       `SELECT TABLE_NAME AS name, COALESCE(TABLE_ROWS, 0) AS rowCount,
@@ -98,7 +100,7 @@ export async function listTablesForDb(db: {
 }
 
 export async function getTableRowsForDb(
-  db: { engine: string; name: string; filePath: string | null },
+  db: { engine: string; name: string; filePath: string | null; mysqlUrl?: string | null },
   tableName: string,
   page = 1,
   limit = 50
@@ -136,10 +138,11 @@ export async function getTableRowsForDb(
     }
   }
 
-  if (!env.mysqlAdminUrl) {
+  const connUrl = db.mysqlUrl || env.mysqlAdminUrl;
+  if (!connUrl) {
     throw new Error('MYSQL_ADMIN_URL non configurato in backend/.env');
   }
-  const conn = await mysql.createConnection(env.mysqlAdminUrl);
+  const conn = await mysql.createConnection(connUrl);
   try {
     await conn.query(`USE \`${db.name}\``);
     const safeTbl = tableName.replace(/`/g, '``');
@@ -164,7 +167,7 @@ export async function getTableRowsForDb(
 }
 
 export async function runSqlForDb(
-  db: { engine: string; name: string; filePath: string | null },
+  db: { engine: string; name: string; filePath: string | null; mysqlUrl?: string | null },
   sql: string
 ): Promise<SqlQueryResult> {
   const trimmed = sql.trim();
@@ -208,10 +211,11 @@ export async function runSqlForDb(
     }
   }
 
-  if (!env.mysqlAdminUrl) {
+  const connUrl = db.mysqlUrl || env.mysqlAdminUrl;
+  if (!connUrl) {
     throw new Error('MYSQL_ADMIN_URL non configurato in backend/.env');
   }
-  const conn = await mysql.createConnection(env.mysqlAdminUrl);
+  const conn = await mysql.createConnection(connUrl);
   try {
     await conn.query(`USE \`${db.name}\``);
     const [result, fields] = await conn.query(trimmed);

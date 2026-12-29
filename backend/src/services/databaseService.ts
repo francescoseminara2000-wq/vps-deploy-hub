@@ -97,10 +97,27 @@ export async function createMysqlDatabase(dbName: string): Promise<{
   };
 }
 
-export async function getMysqlDbSizeBytes(dbName: string): Promise<number> {
-  if (!env.mysqlAdminUrl) return 0;
+export function resolveProjectMysqlUrl(rootPath?: string | null): string | null {
+  if (!rootPath) return null;
+  const candidates = [path.join(rootPath, '.env'), path.join(rootPath, 'backend', '.env')];
+  for (const envFile of candidates) {
+    if (!fs.existsSync(envFile)) continue;
+    try {
+      const content = fs.readFileSync(envFile, 'utf-8');
+      const match = content.match(/^DATABASE_URL\s*=\s*["']?(mysql:\/\/[^"'\r\n]+)["']?/m);
+      if (match) return match[1].trim();
+    } catch {
+      // ignore
+    }
+  }
+  return null;
+}
+
+export async function getMysqlDbSizeBytes(dbName: string, customUrl?: string | null): Promise<number> {
+  const connUrl = customUrl || env.mysqlAdminUrl;
+  if (!connUrl) return 0;
   try {
-    const conn = await mysql.createConnection(env.mysqlAdminUrl);
+    const conn = await mysql.createConnection(connUrl);
     try {
       const [rows] = await conn.query(
         'SELECT COALESCE(SUM(data_length + index_length), 0) AS sizeBytes FROM information_schema.TABLES WHERE table_schema = ?',
@@ -260,8 +277,13 @@ export async function dropMysqlDatabase(dbName: string, username?: string | null
   }
 }
 
-export function streamMysqlBackupGzip(dbName: string, res: Response): void {
-  if (!env.mysqlAdminUrl) {
+export function streamMysqlBackupGzip(
+  dbName: string,
+  res: Response,
+  customUrl?: string | null
+): void {
+  const connUrl = customUrl || env.mysqlAdminUrl;
+  if (!connUrl) {
     res.status(400).json({ error: 'MYSQL_ADMIN_URL non configurato' });
     return;
   }
@@ -270,7 +292,7 @@ export function streamMysqlBackupGzip(dbName: string, res: Response): void {
     return;
   }
 
-  const parsed = new URL(env.mysqlAdminUrl);
+  const parsed = new URL(connUrl);
   const args = [
     '--single-transaction',
     '--quick',
