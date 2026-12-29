@@ -6,7 +6,8 @@
     "dev": "nodemon --watch src --ext ts --exec ts-node src/server.ts",
     "build": "npx prisma generate && tsc",
     "start": "node dist/server.js",
-    "db:push": "npx prisma db push"
+    "db:push": "npx prisma db push",
+    "sync:vps": "node dist/scripts/syncVps.js"
   },
   "dependencies": {
     "@prisma/client": "^5.22.0",

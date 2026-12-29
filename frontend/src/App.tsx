@@ -91,6 +91,27 @@ export default function App() {
     }
   }
 
+  async function handleAutoSyncVps() {
+    setScanning(true);
+    try {
+      const res = await apiFetch<{
+        projectsCreated: number;
+        projectsUpdated: number;
+        domainsAdded: number;
+        databasesImported: number;
+      }>('/api/scanner/sync-all', { method: 'POST' });
+      showToast(
+        'ok',
+        `Sync completato: +${res.projectsCreated} progetti, ${res.projectsUpdated} aggiornati, +${res.databasesImported} DB`
+      );
+      await Promise.all([loadProjects(), runScan()]);
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Errore auto-sync VPS');
+    } finally {
+      setScanning(false);
+    }
+  }
+
   useEffect(() => {
     if (authed) {
       loadProjects();
@@ -710,14 +731,24 @@ export default function App() {
                   PM2 e siti Nginx attivi.
                 </p>
               </div>
-              <button
-                onClick={runScan}
-                disabled={scanning}
-                className="flex items-center gap-1.5 text-xs px-3 py-2 rounded-lg bg-sky-500 text-slate-950 font-semibold"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${scanning ? 'animate-spin' : ''}`} />
-                Scansiona Ora
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={handleAutoSyncVps}
+                  disabled={scanning}
+                  className="flex items-center gap-1.5 text-xs px-3 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${scanning ? 'animate-spin' : ''}`} />
+                  Auto-Intercetta Tutto il VPS
+                </button>
+                <button
+                  onClick={runScan}
+                  disabled={scanning}
+                  className="flex items-center gap-1.5 text-xs px-3 py-2 rounded-lg bg-sky-500 text-slate-950 font-semibold"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${scanning ? 'animate-spin' : ''}`} />
+                  Scansiona Ora
+                </button>
+              </div>
             </div>
 
             {scanResult && (

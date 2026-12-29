@@ -1,12 +1,23 @@
 import { Router } from 'express';
 import { prisma } from '../config/prisma';
 import { requireAuth } from '../middleware/auth';
+import { autoSyncEntireVps } from '../services/autoSyncService';
 import { scanVpsEnvironment } from '../services/vpsScannerService';
 import { sanitizeSlug } from '../services/zipDeployService';
 
 const router = Router();
 
 router.use(requireAuth);
+
+router.post('/sync-all', async (_req, res) => {
+  try {
+    const summary = await autoSyncEntireVps();
+    res.json(summary);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(500).json({ error: `Errore auto-sync VPS: ${msg}` });
+  }
+});
 
 router.get('/scan', async (_req, res) => {
   try {
