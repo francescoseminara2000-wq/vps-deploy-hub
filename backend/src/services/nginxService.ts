@@ -81,10 +81,15 @@ export function generateNginxSnippet(project: NginxProjectInput): string {
         try_files $uri $uri/ /sites/${project.slug}/index.html;
     }`;
 
+  const listenDirectives =
+    ip && ip !== '127.0.0.1' && ip !== 'localhost'
+      ? `    listen 80;\n    listen ${ip}:80;`
+      : `    listen 80;`;
+
   return `# Configurazione generata da vps-deploy-hub per: ${project.slug}
 # 1) Routing basato su host (nip.io / sottodominio / dominio custom)
 server {
-    listen 80;
+${listenDirectives}
     server_name ${serverNames};
 
 ${locationBlock}
