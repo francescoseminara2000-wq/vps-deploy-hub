@@ -64,7 +64,15 @@ export async function scanVpsEnvironment(): Promise<VpsScanResult> {
   if (scanRootExists) {
     for (const entry of fs.readdirSync(env.vpsScanRoot, { withFileTypes: true })) {
       if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
-      if (entry.name === 'html' || entry.name === 'deployments' || entry.name.startsWith('.')) continue;
+      if (
+        entry.name === 'html' ||
+        entry.name === 'deployments' ||
+        entry.name === 'webalizer' ||
+        entry.name === 'vhosts' ||
+        entry.name.startsWith('.')
+      ) {
+        continue;
+      }
 
       const folderPath = path.join(env.vpsScanRoot, entry.name);
       const hasPackageJson =

@@ -24,7 +24,7 @@ const upload = multer({
 const router = Router();
 router.use(requireAuth);
 
-router.get('/', async (_req, res) => {
+router.get('/', async (req, res) => {
   const projects = await prisma.project.findMany({
     orderBy: { updatedAt: 'desc' },
     include: {
@@ -38,11 +38,13 @@ router.get('/', async (_req, res) => {
     },
   });
 
+  const requestHost = typeof req.headers.host === 'string' ? req.headers.host : undefined;
   const enriched = projects.map((p) => ({
     ...p,
     urls: buildPublicUrls(
       p.slug,
-      p.domains.filter((d) => d.routingMode === 'CUSTOM').map((d) => d.hostname)
+      p.domains.filter((d) => d.routingMode === 'CUSTOM').map((d) => d.hostname),
+      requestHost
     ),
   }));
 

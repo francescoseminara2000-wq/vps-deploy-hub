@@ -528,17 +528,23 @@ export default function App() {
                         {/* URLs */}
                         <div className="mt-4 space-y-1.5 text-xs">
                           <a
-                            href={p.urls.pathUrl}
+                            href={`${window.location.origin}/sites/${p.slug}/`}
                             target="_blank"
                             rel="noreferrer"
                             className="flex items-center gap-1.5 text-emerald-400 hover:underline font-mono"
                           >
                             <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                            {p.urls.pathUrl}
+                            {`${window.location.origin}/sites/${p.slug}/`}
                           </a>
-                          <div className="text-slate-400 font-mono truncate">
-                            nip.io: {p.urls.nipIoUrl}
-                          </div>
+                          <a
+                            href={p.urls.nipIoUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="flex items-center gap-1.5 text-sky-400 hover:underline font-mono truncate"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                            {p.urls.nipIoUrl}
+                          </a>
                         </div>
 
                         {/* Deployments / Rollback */}

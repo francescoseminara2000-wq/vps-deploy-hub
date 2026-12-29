@@ -14,7 +14,11 @@ export interface NginxProjectInput {
   customDomains?: string[];
 }
 
-export function buildPublicUrls(slug: string, customDomains: string[] = []): {
+export function buildPublicUrls(
+  slug: string,
+  customDomains: string[] = [],
+  requestHost?: string
+): {
   pathUrl: string;
   nipIoUrl: string;
   subdomainUrl: string | null;
@@ -22,9 +26,8 @@ export function buildPublicUrls(slug: string, customDomains: string[] = []): {
 } {
   const ip = env.publicBaseIp || '127.0.0.1';
   const isLocal = ip === '127.0.0.1' || ip === 'localhost';
-  const pathUrl = isLocal
-    ? `http://${ip}:${env.port}/sites/${slug}/`
-    : `http://${ip}/sites/${slug}/`;
+  const baseHost = requestHost || (isLocal ? `${ip}:${env.port}` : ip);
+  const pathUrl = `http://${baseHost}/sites/${slug}/`;
   const nipIoUrl = `http://${slug}.${ip}.nip.io`;
   const subdomainUrl = env.publicBaseDomain
     ? `https://${slug}.${env.publicBaseDomain}`
