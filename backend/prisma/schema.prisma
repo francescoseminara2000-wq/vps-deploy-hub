@@ -1,0 +1,54 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           Int      @id @default(autoincrement())
+  email        String   @unique
+  passwordHash String
+  role         String   @default("ADMIN")
+  createdAt    DateTime @default(now())
+}
+
+model Project {
+  id           Int          @id @default(autoincrement())
+  name         String
+  slug         String       @unique
+  type         String       @default("SPA") // STATIC | SPA | NODE_PM2 | IMPORTED
+  sourceType   String       @default("UPLOAD") // UPLOAD | EXISTING_PATH
+  rootPath     String
+  pm2Name      String?
+  internalPort Int?
+  deployScript String?
+  status       String       @default("ACTIVE") // ACTIVE | STOPPED | ERROR
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  deployments  Deployment[]
+  domains      Domain[]
+}
+
+model Domain {
+  id          Int      @id @default(autoincrement())
+  projectId   Int
+  project     Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  hostname    String
+  routingMode String   @default("PATH") // PATH | NIP_IO | SUBDOMAIN | CUSTOM
+  sslStatus   String   @default("NONE") // NONE | PENDING | ACTIVE | FAILED
+  createdAt   DateTime @default(now())
+}
+
+model Deployment {
+  id          Int      @id @default(autoincrement())
+  projectId   Int
+  project     Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  version     Int
+  releasePath String
+  sizeBytes   Int      @default(0)
+  status      String   @default("LIVE") // LIVE | ARCHIVED | FAILED
+  createdAt   DateTime @default(now())
+}
