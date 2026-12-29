@@ -30,8 +30,18 @@ import DatabaseManagerTab from './components/DatabaseManagerTab';
 import ProjectDetailModal from './components/ProjectDetailModal';
 import FileManagerTab from './components/FileManagerTab';
 import GitHubTab from './components/GitHubTab';
+import TerminalTab from './components/TerminalTab';
 
-type Tab = 'system' | 'projects' | 'files' | 'github' | 'drop' | 'ftp' | 'databases' | 'scanner';
+type Tab =
+  | 'system'
+  | 'projects'
+  | 'files'
+  | 'github'
+  | 'drop'
+  | 'ftp'
+  | 'databases'
+  | 'scanner'
+  | 'terminal';
 
 export default function App() {
   const [authed, setAuthed] = useState<boolean>(Boolean(getToken()));
@@ -403,6 +413,17 @@ export default function App() {
             >
               <HardDrive className="w-4 h-4" />
               Scanner
+            </button>
+            <button
+              onClick={() => setTab('terminal')}
+              className={`px-3 py-1.5 rounded-lg text-sm font-medium flex items-center gap-1.5 transition ${
+                tab === 'terminal'
+                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Terminal className="w-4 h-4" />
+              Terminale
             </button>
           </nav>
 
@@ -847,6 +868,7 @@ export default function App() {
         )}
         {tab === 'ftp' && <FtpManagerTab projects={projects} onToast={showToast} />}
         {tab === 'databases' && <DatabaseManagerTab projects={projects} onToast={showToast} />}
+        {tab === 'terminal' && <TerminalTab onToast={showToast} />}
       </main>
 
       {selectedProject && (

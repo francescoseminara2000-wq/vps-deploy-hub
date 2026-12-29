@@ -11,6 +11,7 @@ import githubRoutes from './routes/github';
 import projectRoutes from './routes/projects';
 import scannerRoutes from './routes/scanner';
 import systemRoutes from './routes/system';
+import terminalRoutes from './routes/terminal';
 import { sanitizeSlug } from './services/zipDeployService';
 
 const app = express();
@@ -43,6 +44,7 @@ app.use('/api/ftp', ftpRoutes);
 app.use('/api/databases', databaseRoutes);
 app.use('/api/files', filesRoutes);
 app.use('/api/github', githubRoutes);
+app.use('/api/terminal', terminalRoutes);
 
 // Built-in static preview server for /sites/:slug (useful in dev or without Nginx)
 app.use('/sites/:slug', (req, res, next) => {
