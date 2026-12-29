@@ -56,11 +56,15 @@ export default function TerminalTab({ onToast }: Props) {
     };
   }, []);
 
+  function stripAnsi(text: string): string {
+    return text.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '');
+  }
+
   async function runCommand(rawCmd: string) {
     const cmd = rawCmd.trim();
     if (!cmd || activeSessionId) return;
 
-    if (cmd === 'clear') {
+    if (cmd === 'clear' || cmd === 'cls') {
       setEntries([]);
       setInput('');
       return;
@@ -100,10 +104,11 @@ export default function TerminalTab({ onToast }: Props) {
 
         if (msg.type === 'stdout' || msg.type === 'stderr') {
           const kind = msg.type;
+          const cleanText = stripAnsi(msg.data);
           setEntries((prev) =>
             prev.map((e) =>
               e.id === entryId
-                ? { ...e, output: [...e.output, { kind, text: msg.data }] }
+                ? { ...e, output: [...e.output, { kind, text: cleanText }] }
                 : e
             )
           );
@@ -173,7 +178,37 @@ export default function TerminalTab({ onToast }: Props) {
     }
   }
 
+  async function handleTabComplete() {
+    const parts = input.split(/\s+/);
+    const lastToken = parts[parts.length - 1] || '';
+    if (!lastToken) return;
+    try {
+      const { matches } = await apiFetch<{ matches: string[] }>('/api/terminal/complete', {
+        method: 'POST',
+        body: JSON.stringify({ partial: lastToken, cwd }),
+      });
+      if (matches.length === 1) {
+        parts[parts.length - 1] = matches[0];
+        setInput(parts.join(' '));
+      } else if (matches.length > 1) {
+        onToast('ok', `Suggerimenti: ${matches.slice(0, 6).join('  ')}`);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
   function handleTextareaKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      handleTabComplete();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l') {
+      e.preventDefault();
+      setEntries([]);
+      return;
+    }
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       runCommand(input);

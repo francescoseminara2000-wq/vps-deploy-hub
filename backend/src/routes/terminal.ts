@@ -101,7 +101,8 @@ router.post('/start', (req, res) => {
   const workingDir = cwd && fs.existsSync(path.resolve(cwd)) ? path.resolve(cwd) : defaultCwd;
   const sessionId = crypto.randomBytes(12).toString('hex');
 
-  const wrapped = `${command}\n__EXIT_CODE=$?\necho "${CWD_MARKER}$(pwd)"\nexit $__EXIT_CODE`;
+  const psAliases = `shopt -s expand_aliases\nalias dir='ls -la'\nalias where='which'\nalias copy='cp'\nalias move='mv'\nalias del='rm -i'`;
+  const wrapped = `${psAliases}\n${command}\n__EXIT_CODE=$?\necho "${CWD_MARKER}$(pwd)"\nexit $__EXIT_CODE`;
   const proc = spawn('/bin/bash', ['-c', wrapped], {
     cwd: workingDir,
     env: {
@@ -193,6 +194,42 @@ router.post('/kill/:sessionId', (req, res) => {
     if (!session.done) session.proc.kill('SIGKILL');
   }, 1500);
   res.json({ ok: true });
+});
+
+router.post('/complete', (req, res) => {
+  const { partial, cwd } = req.body as { partial?: string; cwd?: string };
+  const workingDir = cwd && fs.existsSync(path.resolve(cwd)) ? path.resolve(cwd) : process.cwd();
+  const token = (partial || '').trim();
+  if (!token) {
+    res.json({ matches: [] });
+    return;
+  }
+
+  try {
+    const isAbs = token.startsWith('/');
+    const baseDir = isAbs
+      ? path.dirname(token.endsWith('/') ? token + 'x' : token)
+      : path.resolve(workingDir, path.dirname(token));
+    const prefix = token.endsWith('/') ? '' : path.basename(token);
+
+    if (!fs.existsSync(baseDir)) {
+      res.json({ matches: [] });
+      return;
+    }
+
+    const matches = fs
+      .readdirSync(baseDir, { withFileTypes: true })
+      .filter((e) => e.name.startsWith(prefix))
+      .slice(0, 20)
+      .map((e) => {
+        const dirPart = token.includes('/') ? token.slice(0, token.lastIndexOf('/') + 1) : '';
+        return `${dirPart}${e.name}${e.isDirectory() ? '/' : ''}`;
+      });
+
+    res.json({ matches });
+  } catch {
+    res.json({ matches: [] });
+  }
 });
 
 export default router;
